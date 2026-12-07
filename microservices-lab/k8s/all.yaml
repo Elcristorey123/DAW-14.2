@@ -1,0 +1,397 @@
+# ============================================================
+# 1. Namespace
+# ============================================================
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: microservices-lab
+---
+# ============================================================
+# 2. Secrets
+# ============================================================
+apiVersion: v1
+kind: Secret
+metadata:
+  name: auth-db-secret
+  namespace: microservices-lab
+type: Opaque
+stringData:
+  url: "postgres://authuser:authpass@auth-db:5432/authdb"
+  jwt: "dev-secret-change-in-prod"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: catalog-db-secret
+  namespace: microservices-lab
+type: Opaque
+stringData:
+  url: "postgres://cataloguser:catalogpass@catalog-db:5432/catalogdb"
+  jwt: "dev-secret-change-in-prod"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: postgres-auth-secret
+  namespace: microservices-lab
+type: Opaque
+stringData:
+  POSTGRES_DB: authdb
+  POSTGRES_USER: authuser
+  POSTGRES_PASSWORD: authpass
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: postgres-catalog-secret
+  namespace: microservices-lab
+type: Opaque
+stringData:
+  POSTGRES_DB: catalogdb
+  POSTGRES_USER: cataloguser
+  POSTGRES_PASSWORD: catalogpass
+---
+# ============================================================
+# 3. ConfigMaps
+# ============================================================
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: auth-config
+  namespace: microservices-lab
+data:
+  DEBUG: "True"
+  JWT_EXPIRATION_HOURS: "1"
+  ALLOWED_HOSTS: "*"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: catalog-config
+  namespace: microservices-lab
+data:
+  DEBUG: "True"
+  AUTH_SERVICE_URL: "http://auth-service:8000"
+  AUTH_SERVICE_TIMEOUT: "3"
+  ALLOWED_HOSTS: "*"
+---
+# ============================================================
+# 4. PostgreSQL auth
+# ============================================================
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: auth-db-pvc
+  namespace: microservices-lab
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: auth-db
+  namespace: microservices-lab
+  labels: {app: auth-db}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: auth-db}
+  template:
+    metadata:
+      labels: {app: auth-db}
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:15-alpine
+          ports:
+            - containerPort: 5432
+          envFrom:
+            - secretRef:
+                name: postgres-auth-secret
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "authuser", "-d", "authdb"]
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            exec:
+              command: ["pg_isready", "-U", "authuser", "-d", "authdb"]
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {cpu: 250m, memory: 256Mi}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: auth-db-pvc
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: auth-db
+  namespace: microservices-lab
+spec:
+  selector: {app: auth-db}
+  ports:
+    - port: 5432
+      targetPort: 5432
+---
+# ============================================================
+# 5. PostgreSQL catalog
+# ============================================================
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: catalog-db-pvc
+  namespace: microservices-lab
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: catalog-db
+  namespace: microservices-lab
+  labels: {app: catalog-db}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: catalog-db}
+  template:
+    metadata:
+      labels: {app: catalog-db}
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:15-alpine
+          ports:
+            - containerPort: 5432
+          envFrom:
+            - secretRef:
+                name: postgres-catalog-secret
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "cataloguser", "-d", "catalogdb"]
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            exec:
+              command: ["pg_isready", "-U", "cataloguser", "-d", "catalogdb"]
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {cpu: 250m, memory: 256Mi}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: catalog-db-pvc
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: catalog-db
+  namespace: microservices-lab
+spec:
+  selector: {app: catalog-db}
+  ports:
+    - port: 5432
+      targetPort: 5432
+---
+# ============================================================
+# 6. auth-deployment
+# ============================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: auth-deploy
+  namespace: microservices-lab
+  labels: {app: auth}
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: auth}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels: {app: auth}
+    spec:
+      containers:
+        - name: auth
+          image: auth-service:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8000
+          envFrom:
+            - configMapRef:
+                name: auth-config
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: auth-db-secret
+                  key: url
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: auth-db-secret
+                  key: jwt
+            - name: SECRET_KEY
+              value: "change-me-in-prod"
+          readinessProbe:
+            httpGet:
+              path: /health/
+              port: 8000
+            initialDelaySeconds: 10
+            periodSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /health/
+              port: 8000
+            initialDelaySeconds: 20
+            periodSeconds: 10
+            failureThreshold: 3
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {cpu: 250m, memory: 256Mi}
+---
+# ============================================================
+# 7. auth-service
+# ============================================================
+apiVersion: v1
+kind: Service
+metadata:
+  name: auth-service
+  namespace: microservices-lab
+spec:
+  selector: {app: auth}
+  ports:
+    - port: 8000
+      targetPort: 8000
+  type: ClusterIP
+---
+# ============================================================
+# 8. catalog-deployment
+# ============================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: catalog-deploy
+  namespace: microservices-lab
+  labels: {app: catalog}
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: catalog}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels: {app: catalog}
+    spec:
+      containers:
+        - name: catalog
+          image: catalog-service:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8000
+          envFrom:
+            - configMapRef:
+                name: catalog-config
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: catalog-db-secret
+                  key: url
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: catalog-db-secret
+                  key: jwt
+            - name: SECRET_KEY
+              value: "change-me-in-prod"
+          readinessProbe:
+            httpGet:
+              path: /health/
+              port: 8000
+            initialDelaySeconds: 10
+            periodSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /health/
+              port: 8000
+            initialDelaySeconds: 20
+            periodSeconds: 10
+            failureThreshold: 3
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {cpu: 250m, memory: 256Mi}
+---
+# ============================================================
+# 9. catalog-service
+# ============================================================
+apiVersion: v1
+kind: Service
+metadata:
+  name: catalog-service
+  namespace: microservices-lab
+spec:
+  selector: {app: catalog}
+  ports:
+    - port: 8000
+      targetPort: 8000
+  type: ClusterIP
+---
+# ============================================================
+# 10. Ingress
+# ============================================================
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: microservices-ingress
+  namespace: microservices-lab
+  annotations:
+    nginx.ingress.kubernetes.io/rewrite-target: /
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: microservices.local
+      http:
+        paths:
+          - path: /auth
+            pathType: Prefix
+            backend:
+              service:
+                name: auth-service
+                port:
+                  number: 8000
+          - path: /catalog
+            pathType: Prefix
+            backend:
+              service:
+                name: catalog-service
+                port:
+                  number: 8000

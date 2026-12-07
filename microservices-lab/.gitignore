@@ -1,0 +1,38 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Django
+db.sqlite3
+*.log
+staticfiles/
+
+# Entorno
+.env
+.env.local
+*.env
+!.env.example
+
+# Docker / K8s
+*.tar
+k8s/secrets.yaml
+
+# IDE
+.vscode/
+.idea/
+*.swp
+
+# OS
+.DS_Store
+Thumbs.db
+
+.env
+**/.env
+db.sqlite3
+__pycache__/
+*.pyc
+venv/
+.venv/
