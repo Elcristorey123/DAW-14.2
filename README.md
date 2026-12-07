@@ -6,52 +6,13 @@ Servicio	Responsabilidad	Base de datos
 auth-service	Usuarios, login, emisión y validación de JWT	postgres-auth (authdb)
 catalog-service	CRUD de productos protegido con JWT	postgres-catalog (catalogdb)
 Arquitectura
-namespace: microservices-lab
-flowchart LR
-    C[Cliente externo<br/>client_test.py / navegador] -->|HTTP| I[Ingress nginx]
-    I -->|/auth| AS[auth-service<br/>ClusterIP]
-    I -->|/catalog| CS[catalog-service<br/>ClusterIP]
-    AS --> AP1[auth pod] & AP2[auth pod]
-    CS --> CP1[catalog pod] & CP2[catalog pod]
-    AP1 & AP2 --> ADB[(postgres-auth<br/>PVC)]
-    CP1 & CP2 --> CDB[(postgres-catalog<br/>PVC)]
-    CP1 & CP2 -.->|health de dependencia<br/>retry + timeout 3s| AS
-    subgraph ns[namespace: microservices-lab]
-        AS
-        CS
-        AP1
-        AP2
-        CP1
-        CP2
-        ADB
-        CDB
-    end
-HTTP
-/auth
-/catalog
-health de dependenciaretry + timeout 3s
-health de dependenciaretry + timeout 3s
-Cliente externoclient_test.py / navegador
-Ingress nginx
-auth-serviceClusterIP
-catalog-serviceClusterIP
-auth pod
-auth pod
-catalog pod
-catalog pod
-postgres-authPVC
-postgres-catalogPVC
+<img width="1617" height="372" alt="image" src="https://github.com/user-attachments/assets/2fe8c6c4-0d61-41ae-b868-be210378321b" />
 Database per Service: cada servicio tiene su propia DB, sus migraciones y su código; no comparten esquemas ni librerías.
 JWT stateless: auth firma el token (HS256) y catalog lo valida localmente con el mismo JWT_SECRET (inyectado desde un Secret). Por eso catalog sigue atendiendo productos aunque auth esté caído.
 Configuración: ConfigMaps para valores no sensibles; Secrets para DATABASE_URL y JWT_SECRET.
 Matriz de comunicación
-Origen → Destino	Método	Endpoint	Headers	Timeout / Retry	Respuestas
-Cliente → auth	POST	/api/login/	Content-Type: application/json, X-Request-ID (opcional)	—	200 token, 400, 401, 429 (throttling)
-Cliente → auth	GET	/api/validate/	Authorization: Bearer <token>	—	200, 401, 403
-Cliente → catalog	GET / POST	/api/products/	Authorization: Bearer <token>, X-Request-ID	—	200/201, 401 sin token o expirado, 403 token inválido
-catalog → auth	GET	/health/	X-Request-ID propagado	3 s; 3 reintentos, backoff 0.5 s, en 429/500/502/503/504	200 o 503 si auth no responde
-K8s → ambos	GET	/health/	—	readiness cada 5 s, liveness cada 10 s	200 healthy / 503 unhealthy
-Cliente → ambos	GET	/metrics/	—	—	200 (pod, uptime, peticiones, errores 4xx/5xx)
+<img width="712" height="642" alt="image" src="https://github.com/user-attachments/assets/b03dc12d-d92a-4f20-87a7-05f7119a8370" />
+
 Ejecución
 Docker Compose (desarrollo)
 bash
@@ -77,18 +38,6 @@ Escalado
 bash
 kubectl scale deployment auth-deploy --replicas=3 -n microservices-lab
 kubectl get pods -n microservices-lab -w
-Capturas
-Evidencia	Captura
-Pods, servicios e ingress	docs/capturas/get-pods-svc-ingress.png
-Health de ambos servicios	docs/capturas/health.png
-Login con JWT válido	docs/capturas/jwt-valido.png
-401 sin token	docs/capturas/401.png
-Logs de contenedores	docs/capturas/logs.png
-Escalado a 3 réplicas	docs/capturas/escalado.png
-Rolling update sin downtime	docs/capturas/rollout.png
-Métricas	docs/capturas/metrics.png
-Script cliente (401/429/503)	docs/capturas/client-test.png
-Reflexión técnica
 
 ¿Cuándo se justifica un monolito frente a microservicios? Un monolito conviene en proyectos pequeños, con un solo equipo y un dominio que aún cambia: es más simple de desplegar, depurar y mantener consistente. Los microservicios se justifican cuando hay dominios bien separados (aquí, identidad y catálogo), equipos independientes o necesidades de escalado distintas por componente. A cambio traen red, consistencia eventual, observabilidad y despliegue más complejos. Para este caso el monolito sería suficiente en producción; los microservicios se usan con fines formativos.
 
